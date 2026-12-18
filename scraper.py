@@ -57,9 +57,46 @@ def scrape_for_date(pub_date_ddmmyyyy: str):
         "nSeite": "1"
     }
 
-    resp = requests.get(SEARCH_URL, params=params, timeout=15)
-    soup = BeautifulSoup(resp.text, "html.parser")
-    links = [BASE_URL + a["href"] for a in soup.find_all("a", href=True) if "F30_KEY" in a["href"]]
+    resp = requests.get(
+        SEARCH_URL,
+        params=params,
+        timeout=30,
+        headers={
+            "User-Agent": "Mozilla/5.0 (compatible; VGZHScraper/1.0)"
+        }
+    )
+
+    print(f"\nSuchdatum: {pub_date_ddmmyyyy}")
+    print("HTTP-Status:", resp.status_code)
+    print("Aufgerufene URL:", resp.url)
+    print("Content-Type:", resp.headers.get("Content-Type"))
+
+    resp.raise_for_status()
+
+    # HTML parsen
+    soup = BeautifulSoup(resp.content, "html.parser")
+
+    # Prüfen, ob überhaupt eine Ergebnisseite zurückkommt
+    print("Seitentitel:", soup.title.get_text(strip=True) if soup.title else "Kein Titel")
+
+    # Alle Links mit F30_KEY suchen
+    matching_links = [
+        a["href"]
+        for a in soup.find_all("a", href=True)
+        if "F30_KEY" in a["href"]
+    ]
+
+    print("Gefundene F30_KEY-Links:", len(matching_links))
+
+    # Links korrekt zusammensetzen
+    from urllib.parse import urljoin
+
+    links = [urljoin(BASE_URL, href) for href in matching_links]
+
+    if not links:
+        print("Keine Urteilslinks gefunden.")
+        print("HTML-Auszug:", soup.get_text(" ", strip=True)[:1000])
+
 
     rows = []
     for link in links:
@@ -335,7 +372,6 @@ if __name__ == "__main__":
     print(f"✅ HTML erstellt: {out_path}")
 
 OUTPUT_HTML = os.path.join(os.getcwd(), "index.html")
-
 
 
 
