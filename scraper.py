@@ -297,11 +297,10 @@ def scrape_for_date(pub_date_ddmmyyyy: str):
 
 
 def build_html(days_data):
-    """Build the HTML page from (publication date, rows) tuples."""
+    """days_data = list of tuples (pub_date_str, rows:list[dict])"""
     tz = pytz.timezone("Europe/Zurich")
     now = datetime.now(tz).strftime("%d.%m.%Y %H:%M")
     parts = []
-
     parts.append("""<!doctype html>
 <html lang="de">
 <head>
@@ -315,8 +314,8 @@ def build_html(days_data):
   h1{margin:0 0 8px 0;font-size:1.6rem;}
   .sub{color:var(--muted);font-size:.95rem}
   .wrap{max-width:1900px;margin:0 auto;padding:0 16px 56px}
-  .day{background:var(--panel);border-radius:16px;padding:16px 16px 8px;margin:16px 0;box-shadow:0 10px 30px rgba(0,0,0,.25);display:block}
-  .day h2{margin:4px 0 12px 0;font-size:1.2rem;color:#fff;display:block}
+  .day{background:var(--panel);border-radius:16px;padding:16px 16px 8px;margin:16px 0;box-shadow:0 10px 30px rgba(0,0,0,.25);display: block}
+  .day h2{margin:4px 0 12px 0;font-size:1.2rem;color:#fff;display: block}
   .toolbar{display:flex;gap:12px;align-items:center;justify-content:space-between;margin:8px 0 12px}
   table{width:100%;border-collapse:collapse;font-size:.95rem}
   th,td{padding:10px 8px;vertical-align:top;border-top:1px solid #1c2740}
@@ -327,9 +326,10 @@ def build_html(days_data):
   a:hover{text-decoration:underline}
   .empty{color:var(--muted);padding:8px 0}
   footer{color:var(--muted);text-align:center;padding:24px}
-  table td:nth-child(3), table th:nth-child(3) {width:150px;}
-  table td:nth-child(9), table th:nth-child(9) {width:300px;}
-  table td:nth-child(10), table th:nth-child(10) {width:150px;}
+  /* Custom column widths */
+  table td:nth-child(3), table th:nth-child(3) { width: 150px; } /* Abteilung column */
+  table td:nth-child(9), table th:nth-child(9) { width: 300px; } /* Judges column */
+  table td:nth-child(10), table th:nth-child(10) { width: 150px; } /* Clerk column */
 </style>
 <script>
 function filterTable(dayId){
@@ -340,6 +340,9 @@ function filterTable(dayId){
     tr.style.display = text.indexOf(q) !== -1 ? '' : 'none';
   });
 }
+</script>
+<script>
+// Simple table sort by column
 function sortTable(tableId, colIndex) {
   const table = document.getElementById(tableId);
   const tbody = table.querySelector("tbody");
@@ -347,42 +350,44 @@ function sortTable(tableId, colIndex) {
   const currentDir = table.getAttribute("data-sort-dir") === "asc" ? "desc" : "asc";
   table.setAttribute("data-sort-dir", currentDir);
 
-  rows.sort((a, b) => {
+   rows.sort((a, b) => {
     const A = a.children[colIndex].innerText.trim();
     const B = b.children[colIndex].innerText.trim();
+
     const headerText = table.querySelectorAll("th")[colIndex].innerText;
 
+    // 1️⃣ Custom sort for "Entscheiddatum" column
     if (headerText.includes("Entscheiddatum")) {
       const parseDate = str => {
         const [d, m, y] = str.split(".").map(Number);
         return new Date(y, m - 1, d);
       };
-      return currentDir === "asc"
-        ? parseDate(A) - parseDate(B)
-        : parseDate(B) - parseDate(A);
+      return currentDir === "asc" ? parseDate(A) - parseDate(B) : parseDate(B) - parseDate(A);
     }
 
+    // 2️⃣ Custom sort for "Abteilung" column
     if (headerText.includes("Abteilung")) {
       const parseAbteilung = str => {
-        const num = parseInt(str);
-        return isNaN(num) ? 999 : num;
+        const num = parseInt(str); // extract leading number
+        return isNaN(num) ? 999 : num; // Verwaltungskommission gets high number
       };
       const valA = parseAbteilung(A);
       const valB = parseAbteilung(B);
       return currentDir === "asc" ? valA - valB : valB - valA;
     }
 
+    // Numeric sort if possible
     const isNumeric = !isNaN(parseFloat(A)) && !isNaN(parseFloat(B));
     if (isNumeric) {
       return currentDir === "asc" ? A - B : B - A;
     }
-    return currentDir === "asc"
-      ? A.localeCompare(B, 'de')
-      : B.localeCompare(A, 'de');
+
+    // Fallback: string sort
+    return currentDir === "asc" ? A.localeCompare(B, 'de') : B.localeCompare(A, 'de');
   });
 
   tbody.innerHTML = "";
-  rows.forEach(row => tbody.appendChild(row));
+  rows.forEach(r => tbody.appendChild(r));
 }
 </script>
 </head>
@@ -394,91 +399,39 @@ function sortTable(tableId, colIndex) {
 <div class="wrap">
 """)
 
-    # Eine Tabelle pro Publikationstag erstellen.
+    # Build a section per day
     for idx, (pub_date, rows) in enumerate(days_data, start=1):
-        parts.append(
-            f'<section class="day"><h2>Publikationen am '
-            f'{html.escape(pub_date)}</h2>'
-        )
-
+        parts.append(f'<section class="day"><h2>Publikationen am {html.escape(pub_date)}</h2>')
+        parts.append(f'<div class="toolbar">')
         if not rows:
-            parts.append(
-                '<div class="empty">Keine Entscheide publiziert.</div></section>'
-            )
+            parts.append('<div class="empty">Keine Entscheide publiziert.</div></section>')
             continue
 
         parts.append(f'<table id="tbl_{idx}"><thead><tr>')
-        headers = [
-            "Verfahrensnummer",
-            "Entscheiddatum",
-            "Abteilung",
-            "Rechtsgebiet",
-            "Betreff",
-            "Ausgang",
-            "Gewichtung",
-            "Länge (Wörter)",
-            "Richter:innen",
-            "Gerichtsschreiber:in",
-            "Minderheitsvotum",
-            "Link",
-        ]
-
-        for col_index, header in enumerate(headers):
-            parts.append(
-                f"<th onclick=\"sortTable('tbl_{idx}', {col_index})\" "
-                f"style='cursor:pointer'>{html.escape(header)} ▲▼</th>"
-            )
+        headers = ["Verfahrensnummer","Entscheiddatum","Abteilung","Rechtsgebiet","Betreff","Ausgang","Gewichtung","Länge (Wörter)","Richter:innen","Gerichtsschreiber:in", "Minderheitsvotum", "Link"]
+        for h in headers:
+            parts.append(f"<th onclick=\"sortTable('tbl_{idx}', {headers.index(h)})\" style='cursor:pointer'>{html.escape(h)} ▲▼</th>")
         parts.append("</tr></thead><tbody>")
 
-        for row in rows:
+        for r in rows:
             parts.append("<tr>")
-            parts.append(
-                f"<td>{html.escape(row.get('Verfahrensnummer') or '')}</td>"
-            )
-            parts.append(
-                f"<td>{html.escape(row.get('Entscheiddatum') or '')}</td>"
-            )
-            parts.append(
-                f"<td>{html.escape(row.get('Abteilung') or '')}</td>"
-            )
-            parts.append(
-                f"<td>{html.escape(row.get('Rechtsgebiet') or '')}</td>"
-            )
-            parts.append(
-                f"<td>{html.escape(row.get('Betreff') or '')}</td>"
-            )
-            parts.append(
-                f"<td><span class='pill'>"
-                f"{html.escape(row.get('Ausgang') or '')}</span></td>"
-            )
-            parts.append(
-                f"<td>{html.escape(str(row.get('Gewichtung') or ''))}</td>"
-            )
-            parts.append(
-                f"<td>{html.escape(str(row.get('Länge (Wörter)') or ''))}</td>"
-            )
-            parts.append(
-                f"<td>{html.escape(row.get('Richter:innen') or '')}</td>"
-            )
-            parts.append(
-                f"<td>{html.escape(row.get('Gerichtsschreiber:in') or '')}</td>"
-            )
-            parts.append(
-                f"<td>{html.escape(row.get('Minderheitsvotum') or '')}</td>"
-            )
-
-            link = row.get("LinkURL")
+            parts.append(f"<td>{html.escape(r.get('Verfahrensnummer') or '')}</td>")
+            parts.append(f"<td>{html.escape(r.get('Entscheiddatum') or '')}</td>")
+            parts.append(f"<td>{html.escape(r.get('Abteilung') or '')}</td>")
+            parts.append(f"<td>{html.escape(r.get('Rechtsgebiet') or '')}</td>")
+            parts.append(f"<td>{html.escape(r.get('Betreff') or '')}</td>")
+            parts.append(f"<td><span class='pill'>{html.escape(r.get('Ausgang') or '')}</span></td>")
+            parts.append(f"<td>{html.escape(str(r.get('Gewichtung') or ''))}</td>")
+            parts.append(f"<td>{html.escape(str(r.get('Länge (Wörter)') or ''))}</td>")
+            parts.append(f"<td>{html.escape(r.get('Richter:innen') or '')}</td>")
+            parts.append(f"<td>{html.escape(r.get('Gerichtsschreiber:in') or '')}</td>")
+            parts.append(f"<td>{html.escape(r.get('Minderheitsvotum') or '')}</td>")
+            link = r.get("LinkURL")
             if link:
-                safe_link = html.escape(link, quote=True)
-                parts.append(
-                    f'<td><a href="{safe_link}" target="_blank" '
-                    f'rel="noopener noreferrer">Link</a></td>'
-                )
+                parts.append(f'<td><a href="{html.escape(link)}" target="_blank">Link</a></td>')
             else:
                 parts.append("<td></td>")
-
             parts.append("</tr>")
-
         parts.append("</tbody></table></section>")
 
     parts.append("""</div>
@@ -486,9 +439,8 @@ function sortTable(tableId, colIndex) {
 </body>
 </html>""")
 
-    with open(OUTPUT_HTML, "w", encoding="utf-8") as output_file:
-        output_file.write("".join(parts))
-
+    with open(OUTPUT_HTML, "w", encoding="utf-8") as f:
+        f.write("".join(parts))
     return os.path.abspath(OUTPUT_HTML)
 
 
